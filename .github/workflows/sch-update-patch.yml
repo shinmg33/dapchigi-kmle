@@ -1,0 +1,46 @@
+name: Prepare SCH patch from published theory
+on:
+  workflow_run:
+    workflows: ["Publish KMLE theory library"]
+    types: [completed]
+permissions:
+  contents: read
+jobs:
+  patch:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          path: dapchigi-kmle
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shinmg33/dapchigi
+          ref: main
+          path: sch
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Prepare the matching SCH release for review
+        working-directory: sch
+        run: |
+          if [ ! -f tools/update_kmle.py ]; then
+            echo 'SCH main is still using the legacy reader update process.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 tools/update_kmle.py --library ../dapchigi-kmle
+          if ! git diff --quiet; then
+            git diff --binary -- theory-index.js content/kmle-provenance.json offline-data.js version.json > "$RUNNER_TEMP/kmle-theory-update.patch"
+            echo 'Download the verified patch for SCH below.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'SCH already uses the published theory edition.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmle-theory-update
+          path: ${{ runner.temp }}/kmle-theory-update.patch
+          if-no-files-found: ignore
