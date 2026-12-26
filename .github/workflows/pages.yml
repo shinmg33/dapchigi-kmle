@@ -2,37 +2,33 @@ name: Publish KMLE theory library
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'pull_request' && format('theory-pr-{0}', github.event.pull_request.number) || 'pages' }}
   cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/configure-pages@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test legacy and updated releases
+        run: python -m unittest discover -s tests
       - name: Verify and package theory only
-        shell: python
-        run: |
-          import hashlib,json,shutil
-          from pathlib import Path
-          data=json.loads(Path('library.json').read_text())
-          assert data['books']==20 and data['theories']==711
-          for name,digest in data['assets'].items():
-              p=Path(name)
-              assert p.is_file() and '..' not in p.parts and (name.startswith('theories/') or name.startswith('media/'))
-              assert hashlib.sha256(p.read_bytes()).hexdigest()[:16]==digest,name
-          names=list(data['assets'])+['index.html','library.json','.nojekyll']
-          assert sum(Path(p).stat().st_size for p in names)<1_000_000_000
-          for name in names:
-              p=Path('_site')/name;p.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(name,p)
+        run: python tools/package_library.py --output _site
+      - uses: actions/configure-pages@v5
+        if: github.event_name != 'pull_request'
       - uses: actions/upload-pages-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           path: _site
   deploy:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     needs: build
     permissions:
